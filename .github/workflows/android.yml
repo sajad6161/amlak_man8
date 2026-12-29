@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -32,12 +32,20 @@ jobs:
       - name: Build Release APK
         run: gradle --no-daemon assembleRelease
 
-      - name: Sign Release APK with debug key
+      - name: Sign Release APK
         run: |
+          set -e
+
           APK="app/build/outputs/apk/release/app-release-unsigned.apk"
           KEY="$HOME/.android/debug.keystore"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
 
           mkdir -p "$HOME/.android"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK file not found!"
+            exit 1
+          fi
 
           if [ ! -f "$KEY" ]; then
             keytool -genkeypair \
@@ -52,14 +60,46 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-          $ANDROID_HOME/build-tools/35.0.0/apksigner sign \
+          "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEY" \
             --ks-pass pass:android \
             --key-pass pass:android \
             --out app-release.apk \
             "$APK"
 
-          $ANDROID_HOME/build-tools/35.0.0/apksigner verify app-release.apk
+          "$BUILD_TOOLS/apksigner" verify app-release.apk
+
+      - name: Verify APK SDK Version
+        run: |
+          set -e
+
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+
+          echo "Checking APK information..."
+
+          "$AAPT" dump badging app-release.apk > apk-info.txt
+
+          cat apk-info.txt
+
+          TARGET=$(
+            grep "^targetSdkVersion:" apk-info.txt |
+            sed "s/.*'\([^']*\)'.*/\1/"
+          )
+
+          MIN=$(
+            grep "^sdkVersion:" apk-info.txt |
+            sed "s/.*'\([^']*\)'.*/\1/"
+          )
+
+          echo "Minimum SDK: $MIN"
+          echo "Target SDK: $TARGET"
+
+          if [ "$TARGET" != "35" ]; then
+            echo "ERROR: APK Target SDK is not 35!"
+            exit 1
+          fi
+
+          echo "SUCCESS: APK Target SDK is 35."
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
